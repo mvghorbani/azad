@@ -4,6 +4,7 @@ import * as azad_entity from './entity';
 import * as azad_item from './item';
 import * as azad_order from './order';
 import * as colspec from './colspec';
+import * as content_helpers from './content_helpers';
 import * as datatable_wrap from './datatable_wrap';
 import * as order_util from './order_util';
 import * as settings from './settings';
@@ -67,13 +68,10 @@ async function shipment_info_enabled(): Promise<boolean> {
 const ORDER_COLS: colspec.ColSpec[] = [
   {
     field_name: 'order id',
-    render_func:
-      async function (order: azad_entity.IEntity, td: HTMLElement) {
-        const o = (order as azad_order.IOrder);
-        const id = await o.id();
-        const detail_url = await o.detail_url();
-        td.innerHTML = util.safe_new_tab_link(detail_url, id);
-      },
+    render_func: content_helpers.createLinkRenderer<azad_order.IOrder>(
+      o => o.detail_url(),
+      o => o.id()
+    ),
     is_numeric: false,
   },
   {
@@ -88,16 +86,10 @@ const ORDER_COLS: colspec.ColSpec[] = [
       async function(order: azad_entity.IEntity, td: HTMLElement) {
         const o = (order as azad_order.IOrder);
         const items = await azad_order.get_legacy_items(o);
-        const ul = td.ownerDocument!.createElement('ul');
-        for(const title in items) {
-          if (Object.prototype.hasOwnProperty.call(items, title)) {
-            const li = td.ownerDocument!.createElement('li');
-            ul.appendChild(li);
-            li.innerHTML = util.safe_new_tab_link(items[title], title + '; ');
-          }
-        }
-        td.textContent = '';
-        td.appendChild(ul);
+        const linkItems = Object.entries(items)
+          .filter(([title, _]) => Object.prototype.hasOwnProperty.call(items, title))
+          .map(([title, url]) => ({ url, title: title + '; ' }));
+        content_helpers.renderLinkList(td, linkItems);
         return null;
       },
     is_numeric: false,
@@ -147,32 +139,9 @@ const ORDER_COLS: colspec.ColSpec[] = [
         .filter( i => !shipment_items.has(i) );
 
       td.textContent = '';
-      const doc = td.ownerDocument;
-      const table = doc!.createElement('table');
-      const row = doc!.createElement('row');
-      td.appendChild(table);
-      table.appendChild(row);
-      function populate_list(
-        row: HTMLElement,
-        items: string[],
-        header: string
-      ) {
-        const td = doc!.createElement('td');
-        row.appendChild(td);
-        const ul = doc!.createElement('ul');
-        td.appendChild(ul);
-        function append_item(s: string) {
-          const li = doc!.createElement('li');
-          li.textContent = s;
-          ul.appendChild(li);
-        }
-        append_item(header);
-        items.forEach(item => {
-          append_item(item);
-        });
-      }
-      populate_list(row, missing_in_merged, 'missing from merged');
-      populate_list(row, missing_in_shipments, 'missing from shipments');
+      const { table, row } = content_helpers.createTable(td);
+      content_helpers.populateTableCellList(row, missing_in_merged, 'missing from merged');
+      content_helpers.populateTableCellList(row, missing_in_shipments, 'missing from shipments');
       return null;
     },
     is_numeric: false,
@@ -181,12 +150,9 @@ const ORDER_COLS: colspec.ColSpec[] = [
     field_name: 'shipments',
     render_func: async function(order: azad_entity.IEntity, td: HTMLElement) {
       const shipments = await (order as azad_order.IOrder).shipments();
-      const ul = td.ownerDocument!.createElement('ul');
-      td.textContent = '';
-      td.appendChild(ul);
+      const ul = content_helpers.replaceWithList(td);
       shipments.forEach(s => {
-        const li = td.ownerDocument!.createElement('li');
-        ul.appendChild(li);
+        const li = content_helpers.appendListItem(ul);
         const t = s.transaction;
         const html = 'delivered: ' + shipment.Delivered[s.delivered] +
           '; status: ' + s.status + (
@@ -210,16 +176,9 @@ const ORDER_COLS: colspec.ColSpec[] = [
     is_numeric: false,
   }, {
     field_name: 'date',
-    render_func:
-      async function(
-        entity: azad_entity.IEntity,
-        td: HTMLElement
-      ): Promise<null> {
-        const order = entity as azad_order.IOrder;
-        const d: Date|null = await order.date();
-        td.innerHTML = d ? util.dateToDateIsoString(d): '?';
-        return null;
-      },
+    render_func: content_helpers.createDateRenderer<azad_order.IOrder>(
+      order => order.date()
+    ),
     is_numeric: false,
   }, {
     field_name: 'total',
@@ -283,36 +242,23 @@ const ORDER_COLS: colspec.ColSpec[] = [
   }, {
     field_name: 'payments',
     render_func: (order: azad_entity.IEntity, td: HTMLElement) => {
-      return (order as azad_order.IOrder).payments().then( payments => {
-        const ul = td.ownerDocument!.createElement('ul');
-        td.textContent = '';
-        payments.forEach( async (payment: any) => {
-          const li = document.createElement('li');
-          ul.appendChild(li);
-          const detail_url = await (order as azad_order.IOrder).detail_url();
-          li.innerHTML = util.safe_new_tab_link(
-            detail_url,
-            (payment ? payment : '-') + '; '
-          );
+      return (order as azad_order.IOrder).payments().then( async payments => {
+        const ul = content_helpers.replaceWithList(td);
+        const detail_url = await (order as azad_order.IOrder).detail_url();
+        payments.forEach( (payment: any) => {
+          const li = content_helpers.appendListItem(ul);
+          content_helpers.renderLink(li, detail_url, (payment ? payment : '-') + '; ');
         });
         datatable_wrap.invalidate();
-        td.appendChild(ul);
         return null;
       });
     },
     is_numeric: false,
   }, {
     field_name: 'invoice',
-    render_func: (order: azad_entity.IEntity, td: HTMLElement) => {
-      return (order as azad_order.IOrder).invoice_url().then( url => {
-        if ( url ) {
-          td.innerHTML = util.safe_new_tab_link(url, url);
-        } else {
-          td.textContent = '';
-        }
-        return null;
-      });
-    },
+    render_func: content_helpers.createOptionalLinkRenderer<azad_order.IOrder>(
+      order => order.invoice_url()
+    ),
     is_numeric: false,
     visibility: () => settings.getBoolean('show_invoice_links'),
   }
@@ -321,16 +267,10 @@ const ORDER_COLS: colspec.ColSpec[] = [
 const ITEM_COLS: colspec.ColSpec[] = [
   {
     field_name: 'order id',
-    render_func: async function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const item = entity as azad_item.IItem;
-      const order_id = item.order_header.id;
-      const order_detail_url = item.order_header.detail_url;
-      td.innerHTML = util.safe_new_tab_link(order_detail_url, order_id);
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createLinkRenderer<azad_item.IItem>(
+      item => item.order_header.detail_url,
+      item => item.order_header.id
+    ),
     is_numeric: false,
   }, {
     field_name: 'order url',
@@ -339,23 +279,16 @@ const ITEM_COLS: colspec.ColSpec[] = [
       td: HTMLElement
     ): Promise<null> {
       const item = entity as azad_item.IItem;
-      const order_detail_url = item.order_header.detail_url;
-      td.innerHTML = order_detail_url;
+      td.innerHTML = item.order_header.detail_url;
       return Promise.resolve(null);
     },
     is_numeric: false,
     hide_in_browser: true,
   }, {
     field_name: 'order date',
-    render_func: async function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const item = entity as azad_item.IItem;
-      const date = item.order_header.date;
-      td.innerHTML = date ? util.dateToDateIsoString(date): '?';
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createDateRenderer<azad_item.IItem>(
+      item => item.order_header.date
+    ),
     is_numeric: false,
   }, {
     field_name: 'quantity',
@@ -363,12 +296,10 @@ const ITEM_COLS: colspec.ColSpec[] = [
     is_numeric: false,
   }, {
     field_name: 'description',
-    render_func: 
-      function (entity: azad_entity.IEntity, td: HTMLElement): Promise<null> {
-        const item = entity as azad_item.IItem;
-        td.innerHTML = util.safe_new_tab_link(item.url, item.description);
-        return Promise.resolve(null);
-      },
+    render_func: content_helpers.createLinkRenderer<azad_item.IItem>(
+      item => item.url,
+      item => item.description
+    ),
     is_numeric: false,
   }, {
     field_name: 'item url',
@@ -394,22 +325,16 @@ const ITEM_COLS: colspec.ColSpec[] = [
     visibility: category_enabled,
   }, {
     field_name: 'delivered',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const ei = await (item as order_util.IEnrichedItem);
-      const s = ei.shipment;
-      td.textContent = shipment.Delivered[s.delivered];
-      return null;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedItem>(
+      async item => shipment.Delivered[(await item).shipment.delivered]
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'shipping status',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const ei = await (item as order_util.IEnrichedItem);
-      const s = ei.shipment;
-      td.textContent = s.status;
-      return null;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedItem>(
+      async item => (await item).shipment.status
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
@@ -418,51 +343,32 @@ const ITEM_COLS: colspec.ColSpec[] = [
       const ei = await (item as order_util.IEnrichedItem);
       const s = ei.shipment;
       const t = s.transaction;
-      if (t != null) {
-        const ts = t.info_string + ': ' + t.payment_amount;
-        td.textContent = ts;
-      } else {
-        td.textContent = '';
-      }
+      content_helpers.renderConditionalText(td, t != null, () =>
+        t!.info_string + ': ' + t!.payment_amount
+      );
       return null;
     },
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'tracking link',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const ei = await (item as order_util.IEnrichedItem);
-      const s = ei.shipment;
-      const l = s.tracking_link;
-      if (l != null && l != '') {
-        td.innerHTML = util.safe_new_tab_link(
-          s.tracking_link, s.tracking_link
-        );
-      } else {
-        td.textContent = '';
-      }
-      return null;
-    },
+    render_func: content_helpers.createOptionalLinkRenderer<order_util.IEnrichedItem>(
+      async item => (await item).shipment.tracking_link
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'tracking id',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const ei = await (item as order_util.IEnrichedItem);
-      const s = ei.shipment;
-      const id = s.tracking_id;
-      td.textContent = id;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedItem>(
+      async item => (await item).shipment.tracking_id
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'shipment id',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const ei = item as order_util.IEnrichedItem;
-      const s = ei.shipment;
-      const id = s.shipment_id;
-      td.textContent = id;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedItem>(
+      item => item.shipment.shipment_id
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   },
@@ -471,71 +377,43 @@ const ITEM_COLS: colspec.ColSpec[] = [
 const SHIPMENT_COLS: colspec.ColSpec[] = [
   {
     field_name: 'shipment id',
-    render_func: function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const shipment = entity as order_util.IEnrichedShipment;
-      const shipment_id = shipment.shipment_id;
-      td.innerHTML = shipment_id;
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedShipment>(
+      shipment => shipment.shipment_id
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'order id',
-    render_func: async function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const shipment = entity as order_util.IEnrichedShipment;
-      const order_id: string = shipment.order.id;
-      const order_detail_url = shipment.order.detail_url;
-      td.innerHTML = util.safe_new_tab_link(order_detail_url, order_id);
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createLinkRenderer<order_util.IEnrichedShipment>(
+      shipment => shipment.order.detail_url,
+      shipment => shipment.order.id
+    ),
     is_numeric: false,
   }, {
     field_name: 'order url',
-    render_func: function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const shipment = entity as order_util.IEnrichedShipment;
-      const order_detail_url = shipment.order.detail_url;
-      td.innerHTML = order_detail_url;
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedShipment>(
+      shipment => shipment.order.detail_url
+    ),
     is_numeric: false,
     hide_in_browser: true,
   }, {
     field_name: 'order date',
-    render_func: async function(
-      entity: azad_entity.IEntity,
-      td: HTMLElement
-    ): Promise<null> {
-      const shipment = entity as order_util.IEnrichedShipment;
-      const order_date = shipment.order.date;
-      td.innerHTML = order_date ? util.dateToDateIsoString(order_date): '?';
-      return Promise.resolve(null);
-    },
+    render_func: content_helpers.createDateRenderer<order_util.IEnrichedShipment>(
+      shipment => shipment.order.date
+    ),
     is_numeric: false,
   }, {
     field_name: 'delivered',
-    render_func: async function(shipment_obj: azad_entity.IEntity, td: HTMLElement) {
-      const s = shipment_obj as order_util.IEnrichedShipment;
-      td.textContent = shipment.Delivered[s.delivered];
-      return null;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedShipment>(
+      s => shipment.Delivered[s.delivered]
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'shipping status',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const s = await (item as order_util.IEnrichedShipment);
-      td.textContent = s.status;
-      return null;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedShipment>(
+      async s => (await s).status
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
@@ -543,39 +421,25 @@ const SHIPMENT_COLS: colspec.ColSpec[] = [
     render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
       const s = await (item as order_util.IEnrichedShipment);
       const t = s.transaction;
-      if (t != null) {
-        const ts = t.info_string + ': ' + t.payment_amount;
-        td.textContent = ts;
-      } else {
-        td.textContent = '';
-      }
+      content_helpers.renderConditionalText(td, t != null, () =>
+        t!.info_string + ': ' + t!.payment_amount
+      );
       return null;
     },
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'tracking link',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const s = await (item as order_util.IEnrichedShipment);
-      const l = s.tracking_link;
-      if (l != null && l != '') {
-        td.innerHTML = util.safe_new_tab_link(
-          s.tracking_link, s.tracking_link
-        );
-      } else {
-        td.textContent = '';
-      }
-      return null;
-    },
+    render_func: content_helpers.createOptionalLinkRenderer<order_util.IEnrichedShipment>(
+      async s => (await s).tracking_link
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   }, {
     field_name: 'tracking id',
-    render_func: async function(item: azad_entity.IEntity, td: HTMLElement) {
-      const s = await (item as order_util.IEnrichedShipment);
-      const id = s.tracking_id;
-      td.textContent = id;
-    },
+    render_func: content_helpers.createTextRenderer<order_util.IEnrichedShipment>(
+      async s => (await s).tracking_id
+    ),
     is_numeric: false,
     visibility: shipment_info_enabled,
   },
